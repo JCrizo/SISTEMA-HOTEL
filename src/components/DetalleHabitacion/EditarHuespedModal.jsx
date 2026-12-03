@@ -1,4 +1,7 @@
 import { useState } from 'react'
+import Icono from '../Compartido/Icono'
+import CamposNombre from '../Compartido/CamposNombre'
+import { unirNombre, separarNombre } from '../../utils/nombres'
 
 export default function EditarHuespedModal({
   huesped,
@@ -21,7 +24,8 @@ export default function EditarHuespedModal({
     return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
   }
 
-  const [nombres, setNombres] = useState(huesped?.nombres || '')
+  const [apellidos, setApellidos] = useState(() => separarNombre(huesped?.nombres).apellidos)
+  const [nombres, setNombres] = useState(() => separarNombre(huesped?.nombres).nombres)
   const [dni, setDni] = useState(huesped?.dni_pasaporte || '')
   const [telefono, setTelefono] = useState(huesped?.telefono || '')
   const [tarifaPorNoche, setTarifaPorNoche] = useState(tarifaPorNocheActual)
@@ -36,16 +40,17 @@ export default function EditarHuespedModal({
 
   async function handleGuardar() {
     setError('')
-    if (!nombres.trim()) { setError('El nombre es obligatorio'); return }
+    if (!unirNombre(apellidos, nombres)) { setError('Los apellidos y nombres son obligatorios'); return }
     if (!tarifaPorNoche || parseFloat(tarifaPorNoche) <= 0) { setError('La tarifa por noche debe ser mayor a 0'); return }
     if (comprobante === 'factura' && (!ruc || ruc.trim().length < 8)) { setError('El RUC es obligatorio para factura (mínimo 8 dígitos)'); return }
 
     setGuardando(true)
 
-    const datosCambiaron = nombres !== huesped?.nombres || dni !== huesped?.dni_pasaporte || telefono !== (huesped?.telefono || '')
+    const nombreCompleto = unirNombre(apellidos, nombres)
+    const datosCambiaron = nombreCompleto !== unirNombre(huesped?.nombres || '') || dni !== huesped?.dni_pasaporte || telefono !== (huesped?.telefono || '')
     if (datosCambiaron) {
       const exito = await actualizarDatosHuesped({
-        nombres: nombres.trim(),
+        nombres: nombreCompleto,
         dni_pasaporte: dni.trim(),
         telefono: telefono.trim() || null
       })
@@ -96,25 +101,21 @@ export default function EditarHuespedModal({
       <div className="bg-white rounded-2xl p-6 w-full max-w-md max-h-[90vh] overflow-y-auto">
         <div className="flex justify-between items-center mb-4">
           <h3 className="text-lg font-bold text-gray-800">Editar Huésped</h3>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl leading-none">✕</button>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl leading-none"><Icono name="x" className="w-5 h-5 inline-block shrink-0" /></button>
         </div>
 
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-600 text-sm rounded-lg p-3 mb-3">
+          <div className="bg-rose-50 border border-rose-200 text-rose-600 text-sm rounded-lg p-3 mb-3">
             {error}
           </div>
         )}
 
         <div className="space-y-3">
-          <div>
-            <label className="text-xs font-bold text-gray-500 uppercase tracking-wide block mb-1">Nombre completo</label>
-            <input
-              type="text"
-              value={nombres}
-              onChange={e => setNombres(e.target.value)}
-              className="w-full border-2 border-gray-100 rounded-xl px-4 py-2.5 text-sm font-medium outline-none focus:border-blue-400"
-            />
-          </div>
+          <CamposNombre
+            apellidos={apellidos}
+            nombres={nombres}
+            onChange={(campo, valor) => (campo === 'apellidos' ? setApellidos(valor) : setNombres(valor))}
+          />
 
           <div>
             <label className="text-xs font-bold text-gray-500 uppercase tracking-wide block mb-1">DNI / Pasaporte</label>
@@ -122,7 +123,7 @@ export default function EditarHuespedModal({
               type="text"
               value={dni}
               onChange={e => setDni(e.target.value)}
-              className="w-full border-2 border-gray-100 rounded-xl px-4 py-2.5 text-sm font-medium outline-none focus:border-blue-400"
+              className="w-full border border-gray-100 rounded-xl px-4 py-2.5 text-sm font-medium outline-none focus:border-blue-400"
             />
           </div>
 
@@ -132,7 +133,7 @@ export default function EditarHuespedModal({
               type="text"
               value={telefono}
               onChange={e => setTelefono(e.target.value)}
-              className="w-full border-2 border-gray-100 rounded-xl px-4 py-2.5 text-sm font-medium outline-none focus:border-blue-400"
+              className="w-full border border-gray-100 rounded-xl px-4 py-2.5 text-sm font-medium outline-none focus:border-blue-400"
             />
           </div>
 
@@ -145,23 +146,23 @@ export default function EditarHuespedModal({
               onChange={e => setTarifaPorNoche(e.target.value)}
               onFocus={e => e.target.select()}
               onWheel={e => e.target.blur()}
-              className="w-full border-2 border-gray-100 rounded-xl px-4 py-2.5 text-sm font-bold outline-none focus:border-blue-400"
+              className="w-full border border-gray-100 rounded-xl px-4 py-2.5 text-sm font-bold outline-none focus:border-blue-400"
             />
             <p className="text-xs text-gray-400 mt-1">
               {nochesTotales} noche(s) · Total pactado: <span className="font-bold text-gray-600">S/{nuevaTarifaPactada}</span>
-              {tarifaCambio && <span className="text-orange-500"> (antes S/{hospedaje.tarifa_pactada})</span>}
+              {tarifaCambio && <span className="text-amber-500"> (antes S/{hospedaje.tarifa_pactada})</span>}
             </p>
           </div>
 
           <div className="pt-2 border-t border-gray-100">
-            <label className="text-xs font-bold text-orange-600 uppercase tracking-wide block mb-1">⚠ Fecha y Hora de Ingreso Real</label>
+            <label className="text-xs font-bold text-gray-500 uppercase tracking-wide block mb-1"><Icono name="alert" className="w-4 h-4 inline-block shrink-0" /> Fecha y Hora de Ingreso Real</label>
             <input
               type="datetime-local"
               value={fechaIngreso}
               onChange={e => setFechaIngreso(e.target.value)}
-              className="w-full border-2 border-orange-100 rounded-xl px-4 py-2.5 text-sm font-medium outline-none focus:border-orange-400"
+              className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm font-medium outline-none focus:border-blue-500"
             />
-            <p className="text-xs text-orange-400 mt-1">Solo modifica si el ingreso fue registrado en un horario incorrecto.</p>
+            <p className="text-xs text-gray-400 mt-1">Solo modifica si el ingreso fue registrado en un horario incorrecto.</p>
           </div>
         </div>
 
@@ -172,15 +173,14 @@ export default function EditarHuespedModal({
                 <button
                   key={op}
                   onClick={() => setComprobante(op)}
-                  className={`flex-1 py-2 rounded-xl text-xs font-bold border-2 transition-all ${
+                  className={`flex-1 py-2 rounded-xl text-xs font-bold border transition-all ${
                     comprobante === op
-                      ? op === 'factura' ? 'bg-purple-50 text-purple-700 border-purple-400'
-                        : op === 'boleta' ? 'bg-blue-50 text-blue-700 border-blue-400'
+                      ? op === 'factura' || op === 'boleta' ? 'bg-blue-50 text-blue-700 border-blue-400'
                         : 'bg-gray-100 text-gray-600 border-gray-300'
                       : 'bg-white text-gray-400 border-gray-100 hover:border-gray-200'
                   }`}
                 >
-                  {op === 'ninguno' ? 'Ninguno' : op === 'boleta' ? '🧾 Boleta' : '📄 Factura'}
+                  {op === 'ninguno' ? 'Ninguno' : op === 'boleta' ? 'Boleta' : 'Factura'}
                 </button>
               ))}
             </div>
@@ -193,7 +193,7 @@ export default function EditarHuespedModal({
                   onChange={e => setRuc(e.target.value.replace(/[^0-9]/g, ''))}
                   maxLength={11}
                   placeholder="Ej: 20123456789"
-                  className="w-full border-2 border-purple-100 rounded-xl px-4 py-2.5 text-sm font-medium outline-none focus:border-purple-400"
+                  className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm font-medium outline-none focus:border-blue-500"
                 />
               </div>
             )}
@@ -201,11 +201,11 @@ export default function EditarHuespedModal({
 
         <div className="flex gap-3 mt-6">
           <button onClick={onClose}
-            className="flex-1 py-3 border-2 border-gray-200 rounded-xl text-gray-600 font-bold hover:bg-gray-50 transition-colors">
+            className="flex-1 py-3 border border-gray-200 rounded-xl text-gray-600 font-bold hover:bg-gray-50 transition-colors">
             Cancelar
           </button>
           <button onClick={handleGuardar} disabled={guardando}
-            className="flex-[2] py-3 bg-blue-600 text-white rounded-xl font-bold shadow-md hover:bg-blue-700 active:scale-[0.98] transition-transform disabled:opacity-50">
+            className="flex-[2] py-3 bg-blue-600 text-white rounded-xl font-bold shadow-sm hover:bg-blue-700 active:scale-[0.98] transition-transform disabled:opacity-50">
             {guardando ? 'Guardando...' : 'Guardar Cambios'}
           </button>
         </div>

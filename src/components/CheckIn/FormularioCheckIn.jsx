@@ -4,6 +4,10 @@ import SeccionHuespedTitular from './SeccionHuespedTitular'
 import SeccionAcompanantes from './SeccionAcompanantes'
 import SeccionEstadia from './SeccionEstadia'
 import SeccionPago from './SeccionPago'
+import { consultaDocumentoService } from '../../services/consultaDocumentoService'
+import Icono from '../Compartido/Icono'
+import CamposNombre from '../Compartido/CamposNombre'
+import { unirNombre, separarNombre } from '../../utils/nombres'
 
 export default function FormularioCheckIn({
   hab,
@@ -20,7 +24,9 @@ export default function FormularioCheckIn({
   const [dni, setDni] = useState('')
   const [tipoDoc, setTipoDoc] = useState('dni')
   const [cliente, setCliente] = useState(null)
-  const [nombres, setNombres] = useState('')
+  const [apellidos, setApellidos] = useState('')
+  const [nombres, setNombres] = useState('')  // solo nombres de pila; se guardan unidos a los apellidos
+  const cargarNombre = (completo) => { const p = separarNombre(completo); setApellidos(p.apellidos); setNombres(p.nombres) }
   const [telefono, setTelefono] = useState('')
   const [nacionalidad, setNacionalidad] = useState('')
 
@@ -65,11 +71,26 @@ export default function FormularioCheckIn({
       
       if (cli) {
         setDni(cli.dni_pasaporte || '')
-        setNombres(cli.nombres || '')
+        cargarNombre(cli.nombres || '')
         setTelefono(cli.telefono || '')
         setNacionalidad(cli.nacionalidad || '')
         setCliente(cli)
         if (cli.tarifa_habitual) setTarifaPorNoche(cli.tarifa_habitual)
+      }
+
+      // Acompañantes registrados en la reserva (si la columna existe y hay datos).
+      // Se resuelve su clienteId si ya existen en el directorio, para no duplicarlos.
+      if (Array.isArray(res.acompanantes) && res.acompanantes.length > 0) {
+        const base = res.acompanantes.map(ac => {
+          const p = separarNombre(ac.nombres)
+          return { dni: ac.dni || '', tipoDoc: ac.tipoDoc || 'dni', apellidos: p.apellidos, nombres: p.nombres,
+            telefono: '', nacionalidad: '', clienteId: null }
+        })
+        setAcompanantes(base)
+        Promise.all(base.map(async ac => {
+          const existente = ac.dni ? await buscarCliente(ac.dni) : null
+          return existente ? { ...ac, clienteId: existente.id, telefono: existente.telefono || '', nacionalidad: existente.nacionalidad || '' } : ac
+        })).then(setAcompanantes).catch(() => {})
       }
 
       // La tarifa acordada al momento de reservar tiene prioridad: fue negociada
@@ -135,14 +156,20 @@ export default function FormularioCheckIn({
     const data = await buscarCliente(dni.trim())
     if (data) {
       setCliente(data)
-      setNombres(data.nombres)
+      cargarNombre(data.nombres)
       setTelefono(data.telefono || '')
       setNacionalidad(data.nacionalidad || '')
       if (data.tarifa_habitual) setTarifaPorNoche(data.tarifa_habitual)
     } else {
       setCliente(null)
+      setApellidos('')
       setNombres('')
       setTelefono('')
+      // Cliente nuevo con DNI: intenta autocompletar el nombre (el recepcionista puede corregirlo)
+      if (tipoDoc === 'dni' && /^\d{8}$/.test(dni.trim())) {
+        const res = await consultaDocumentoService.consultarDni(dni.trim())
+        if (res) { setApellidos(res.apellidos); setNombres(res.nombres) }
+      }
     }
   }
 
@@ -150,7 +177,7 @@ export default function FormularioCheckIn({
     setError(null)
     if (!turnoActivo) { setError('Debes iniciar turno antes de continuar.'); return }
     if (!nroFicha.trim()) { setError('El número de ficha es obligatorio'); return }
-    if (!nombres.trim()) { setError('El nombre es obligatorio'); return }
+    if (!unirNombre(apellidos, nombres)) { setError('Los apellidos y nombres son obligatorios'); return }
     if (tipoDoc === 'dni' && dni.length !== 8) { setError('El DNI debe tener 8 dígitos'); return }
     if (!fechaIngreso) { setError('La fecha y hora de ingreso es obligatoria'); return }
     if (!tarifaPorNoche) { setError('La tarifa por noche es obligatoria'); return }
@@ -188,11 +215,11 @@ export default function FormularioCheckIn({
       {
         id: cliente?.id || null,
         dni_pasaporte: dni.trim(),
-        nombres,
+        nombres: unirNombre(apellidos, nombres),
         telefono,
         nacionalidad
       },
-      acompanantes
+      acompanantes.map(ac => ({ ...ac, nombres: unirNombre(ac.apellidos, ac.nombres) }))
     )
 
     if (exito) {
@@ -203,7 +230,7 @@ export default function FormularioCheckIn({
   const [acompanantes, setAcompanantes] = useState([])
   
   function agregarAcompanante() {
-    setAcompanantes([...acompanantes, { dni: '', tipoDoc: 'dni', nombres: '', telefono: '', nacionalidad: '', clienteId: null }])
+    setAcompanantes([...acompanantes, { dni: '', tipoDoc: 'dni', apellidos: '', nombres: '', telefono: '', nacionalidad: '', clienteId: null }])
   }
 
   function eliminarAcompanante(index) {
@@ -222,23 +249,27 @@ export default function FormularioCheckIn({
     const ac = acompanantes[index]
     if (!ac.dni.trim()) return
     const data = await buscarCliente(ac.dni.trim())
+    const nuevos = [...acompanantes]
     if (data) {
-      actualizarAcompanante(index, 'nombres', data.nombres)
-      actualizarAcompanante(index, 'telefono', data.telefono || '')
-      actualizarAcompanante(index, 'nacionalidad', data.nacionalidad || '')
-      actualizarAcompanante(index, 'clienteId', data.id)
+      const p = separarNombre(data.nombres)
+      nuevos[index] = { ...ac, apellidos: p.apellidos, nombres: p.nombres,
+        telefono: data.telefono || '', nacionalidad: data.nacionalidad || '', clienteId: data.id }
     } else {
-      actualizarAcompanante(index, 'nombres', '')
-      actualizarAcompanante(index, 'telefono', '')
-      actualizarAcompanante(index, 'clienteId', null)
+      nuevos[index] = { ...ac, apellidos: '', nombres: '', telefono: '', clienteId: null }
+      // Persona nueva con DNI: autocompleta desde el servicio de consulta (editable)
+      if (ac.tipoDoc === 'dni' && /^\d{8}$/.test(ac.dni.trim())) {
+        const res = await consultaDocumentoService.consultarDni(ac.dni.trim())
+        if (res) { nuevos[index].apellidos = res.apellidos; nuevos[index].nombres = res.nombres }
+      }
     }
+    setAcompanantes(nuevos)
   }
 
   // --- RENDERING ...
   return (
-    <div className="bg-white rounded-3xl shadow-xl border border-gray-100 overflow-hidden">
+    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
       {/* ... header ... */}
-      <div className="bg-gradient-to-r from-blue-600 to-indigo-600 px-8 py-6 text-white flex justify-between items-center">
+      <div className="bg-blue-600  px-8 py-6 text-white flex justify-between items-center">
         <div>
           <h2 className="text-2xl font-black tracking-tight flex items-center gap-2">
             <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" /></svg>
@@ -252,24 +283,24 @@ export default function FormularioCheckIn({
         </div>
       </div>
 
-      <div className="p-8 space-y-8">
+      <div className="p-4 sm:p-8 space-y-6 sm:space-y-8">
 
         {/* BANNER: Check-in viene de una reserva */}
         {datosIniciales?.reserva && (
-          <div className="bg-blue-50 border-2 border-blue-200 rounded-2xl px-6 py-4 flex items-center gap-3">
-            <span className="text-2xl">📋</span>
+          <div className="bg-gray-50 border border-gray-200 rounded-2xl px-4 sm:px-6 py-4 flex items-center gap-3">
+            <span className="text-2xl"><Icono name="receipt" className="w-6 h-6 inline-block shrink-0" /></span>
             <div>
-              <p className="text-sm font-black text-blue-900">Datos cargados desde Reserva N° {String(datosIniciales.reserva.nro_ficha || '').padStart(6, '0')}</p>
-              <p className="text-xs text-blue-700 font-medium">El número de ficha y los datos del huésped fueron pre-llenados automáticamente. Verifica antes de confirmar.</p>
+              <p className="text-sm font-black text-gray-800">Datos cargados desde Reserva N° {String(datosIniciales.reserva.nro_ficha || '').padStart(6, '0')}</p>
+              <p className="text-xs text-gray-500 font-medium">El número de ficha y los datos del huésped fueron pre-llenados automáticamente. Verifica antes de confirmar.</p>
             </div>
           </div>
         )}
 
         {/* N° DE FICHA MANUAL */}
-        <div className="bg-indigo-50 border-2 border-indigo-300 rounded-2xl px-6 py-5 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+        <div className="bg-gray-50 border border-gray-200 rounded-2xl px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-start sm:items-center gap-4">
           <div className="flex-1">
-            <label className="text-xs font-black text-indigo-800 uppercase tracking-widest block mb-1.5">
-              📋 Número de Ficha <span className="text-red-500">*</span>
+            <label className="text-xs font-bold text-gray-500 uppercase tracking-widest block mb-1.5">
+              <Icono name="receipt" className="w-4 h-4 inline-block shrink-0" /> Número de Ficha <span className="text-rose-500">*</span>
             </label>
             <input
               type="number"
@@ -279,9 +310,9 @@ export default function FormularioCheckIn({
               onFocus={e => e.target.select()}
               onWheel={e => e.target.blur()}
               placeholder="Ej: 4425"
-              className="w-full border-2 border-indigo-200 rounded-xl px-4 py-3 text-2xl font-black text-indigo-900 outline-none focus:border-indigo-500 bg-white transition-colors tracking-widest"
+              className="input !text-2xl !font-black !tracking-widest !py-3"
             />
-            <p className="text-xs text-indigo-600 font-medium mt-1.5">Ingresa el número de la ficha física para sincronizar con el registro manual.</p>
+            <p className="text-xs text-gray-500 font-medium mt-1.5">Ingresa el número de la ficha física para sincronizar con el registro manual.</p>
           </div>
         </div>
         
@@ -300,7 +331,7 @@ export default function FormularioCheckIn({
                   <select
                     value={tipoDoc}
                     onChange={e => { setTipoDoc(e.target.value); setDni('') }}
-                    className="w-24 sm:w-1/3 shrink-0 border-2 border-gray-200 rounded-xl px-2 sm:px-3 py-2.5 text-sm outline-none focus:border-blue-500 bg-white transition-colors font-medium"
+                    className="w-24 sm:w-1/3 shrink-0 border border-gray-200 rounded-xl px-2 sm:px-3 py-2.5 text-sm outline-none focus:border-blue-500 bg-white transition-colors font-medium"
                   >
                     <option value="dni">DNI</option>
                     <option value="pasaporte">Pasaporte</option>
@@ -317,7 +348,7 @@ export default function FormularioCheckIn({
                     }}
                     onBlur={handleBuscarCliente}
                     placeholder={tipoDoc === 'dni' ? '8 dígitos' : 'Número'}
-                    className="flex-1 min-w-0 border-2 border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-blue-500 bg-white transition-colors"
+                    className="flex-1 min-w-0 border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-blue-500 bg-white transition-colors"
                     maxLength={tipoDoc === 'dni' ? 8 : 20}
                   />
                 </div>
@@ -329,11 +360,11 @@ export default function FormularioCheckIn({
                 </button>
               </div>
               {tipoDoc === 'dni' && dni.length > 0 && dni.length < 8 && (
-                <p className="text-xs text-red-500 font-bold mt-1.5">El DNI debe tener 8 dígitos</p>
+                <p className="text-xs text-rose-500 font-bold mt-1.5">El DNI debe tener 8 dígitos</p>
               )}
 
               {cliente && (
-                <div className="mt-3 p-3 bg-blue-50 border border-blue-100 rounded-xl space-y-2">
+                <div className="mt-3 p-3 bg-gray-50 border border-gray-200 rounded-xl space-y-2">
                   <p className="text-xs font-bold text-blue-800 flex items-center gap-1">
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"></path></svg>
                     Cliente frecuente
@@ -366,7 +397,7 @@ export default function FormularioCheckIn({
                     });
 
                     return (
-                      <div className="text-[10px] text-blue-800 space-y-1 pt-1 border-t border-blue-200/50">
+                      <div className="text-xs text-gray-600 space-y-1 pt-1 border-t border-gray-200">
                         <p><span className="font-bold">Última visita:</span> {new Date(ultimo.ingreso).toLocaleDateString()} (S/{ultimo.tarifa_pactada})</p>
                         <p><span className="font-bold">Hab. favorita:</span> {favorita} ({maxCount} veces)</p>
                         <p><span className="font-bold">Total visitas:</span> {historicos.length}</p>
@@ -375,31 +406,26 @@ export default function FormularioCheckIn({
                   })()}
 
                   {cliente.tarifa_habitual && (
-                    <p className="text-xs font-bold text-blue-700 mt-1 bg-white px-2 py-1 rounded inline-block shadow-sm">
+                    <p className="badge badge-info mt-1">
                       Tarifa habitual: S/{cliente.tarifa_habitual}
                     </p>
                   )}
                   {cliente.lista_negra && (
-                    <p className="text-xs text-red-600 font-black mt-2 bg-red-100 px-2 py-1 rounded inline-block">⚠ EN LISTA NEGRA</p>
+                    <p className="badge badge-danger mt-2"><Icono name="alert" className="w-4 h-4 inline-block shrink-0" /> EN LISTA NEGRA</p>
                   )}
                   {cliente.deuda_pendiente > 0 && (
-                    <p className="text-xs text-orange-600 font-bold mt-2 bg-orange-100 px-2 py-1 rounded inline-block">⚠ Deuda: S/{cliente.deuda_pendiente}</p>
+                    <p className="badge badge-warn mt-2"><Icono name="alert" className="w-4 h-4 inline-block shrink-0" /> Deuda: S/{cliente.deuda_pendiente}</p>
                   )}
                 </div>
               )}
             </div>
 
             <div className="space-y-4">
-              <div>
-                <label className="text-xs font-bold text-gray-500 uppercase tracking-wide block mb-1.5">Nombre Completo</label>
-                <input
-                  type="text"
-                  value={nombres}
-                  onChange={e => setNombres(e.target.value)}
-                  placeholder="Ej: Juan Pérez"
-                  className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-blue-500 bg-white transition-colors"
-                />
-              </div>
+              <CamposNombre
+                apellidos={apellidos}
+                nombres={nombres}
+                onChange={(campo, valor) => (campo === 'apellidos' ? setApellidos(valor) : setNombres(valor))}
+              />
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs font-bold text-gray-500 uppercase tracking-wide block mb-1.5">Teléfono</label>
@@ -408,7 +434,7 @@ export default function FormularioCheckIn({
                     value={telefono}
                     onChange={e => setTelefono(e.target.value)}
                     placeholder="Opcional"
-                    className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-blue-500 bg-white transition-colors"
+                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-blue-500 bg-white transition-colors"
                   />
                 </div>
                 <div>
@@ -418,7 +444,7 @@ export default function FormularioCheckIn({
                     value={nacionalidad}
                     onChange={e => setNacionalidad(e.target.value)}
                     placeholder="Ej: Peruana"
-                    className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-blue-500 bg-white transition-colors"
+                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm outline-none focus:border-blue-500 bg-white transition-colors"
                   />
                 </div>
               </div>
@@ -457,25 +483,25 @@ export default function FormularioCheckIn({
         />
 
         {error && (
-          <div className="bg-red-50 border-2 border-red-200 rounded-xl p-4 text-center">
-            <p className="text-sm font-bold text-red-600 flex justify-center items-center gap-2">
+          <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-center">
+            <p className="text-sm font-bold text-rose-600 flex justify-center items-center gap-2">
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
               {error}
             </p>
           </div>
         )}
 
-        <div className="pt-4 border-t border-gray-100 flex gap-4">
+        <div className="pt-4 border-t border-gray-100 flex flex-col-reverse sm:flex-row gap-3 sm:gap-4">
           <button
             onClick={() => navigate('/')}
-            className="px-8 py-4 border-2 border-gray-200 rounded-2xl text-gray-600 font-bold hover:bg-gray-50 transition-colors"
+            className="btn btn-secondary !min-h-[52px] sm:px-8"
           >
             Cancelar
           </button>
           <button
             onClick={confirmar}
             disabled={cargando}
-            className="flex-1 py-4 bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white rounded-2xl font-black text-lg shadow-lg transition-transform active:scale-[0.98] disabled:opacity-50 flex justify-center items-center gap-2"
+            className="btn btn-primary flex-1 !min-h-[52px] !text-base disabled:opacity-50"
           >
             {cargando ? (
               <span className="flex items-center gap-2">
