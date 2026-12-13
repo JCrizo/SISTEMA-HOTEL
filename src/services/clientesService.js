@@ -15,10 +15,9 @@ export const clientesService = {
         )
       `)
       .eq('dni_pasaporte', dniPasaporte)
-      .single()
-    
-    // Si no lo encuentra, devuelve nulo, no lanzamos error
-    if (error && error.code !== 'PGRST116') {
+      .maybeSingle()
+
+    if (error) {
       throw new Error(error.message)
     }
     return data || null

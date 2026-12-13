@@ -75,8 +75,6 @@ export default function Reservas() {
       <EncabezadoPagina
         titulo="Gestión de Reservas"
         subtitulo="Programa y administra las llegadas"
-        onVolver={() => navigate('/')}
-        tituloVolver="Volver al inicio"
       >
           <>
             {/* Selector de Vista */}
