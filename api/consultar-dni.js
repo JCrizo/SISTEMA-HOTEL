@@ -1,6 +1,7 @@
-// Función de servidor (Vercel). El token del proveedor vive SOLO aquí, en la variable
-// de entorno CONSULTASPERU_TOKEN; el navegador nunca lo ve.
-const URL_PROVEEDOR = 'https://api.consultasperu.com/api/v1/query'
+// Función de servidor (Vercel). La API key del proveedor vive SOLO aquí, en la variable
+// de entorno ENDPOINT_PE_TOKEN (o CONSULTASPERU_TOKEN como respaldo); el navegador nunca la ve.
+const URL_ENDPOINT_PE = 'https://api.endpoint.pe/v1/dni'
+const URL_CONSULTAS_PERU = 'https://api.consultasperu.com/api/v1/query'
 
 function configSupabase() {
   return {
@@ -18,6 +19,70 @@ async function sesionValida(authHeader) {
   return r.ok
 }
 
+async function consultarConEndpointPe(dni, token) {
+  const r = await fetch(`${URL_ENDPOINT_PE}/${dni}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  const json = await r.json().catch(() => null)
+  if (r.status === 404 || json?.message?.toLowerCase?.().includes('no encontrado')) {
+    return { status: 404, body: { error: 'No se encontraron datos para ese DNI' } }
+  }
+  if (!r.ok || !json?.success) {
+    const detalle = json?.message || json?.error || `HTTP ${r.status}`
+    return {
+      status: 502,
+      body: {
+        error: `El proveedor no pudo atender la consulta (${detalle})`,
+        statusProveedor: r.status,
+      },
+    }
+  }
+  const d = json.data || {}
+  const apellidos = [d.apellido_paterno, d.apellido_materno].filter(Boolean).join(' ').trim()
+  return {
+    status: 200,
+    body: {
+      dni: d.dni || dni,
+      apellidos,
+      nombres: d.nombres || '',
+      completo: d.nombre_completo || '',
+    },
+  }
+}
+
+async function consultarConConsultasPeru(dni, token) {
+  const r = await fetch(URL_CONSULTAS_PERU, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, type_document: 'dni', document_number: dni }),
+  })
+  const json = await r.json().catch(() => null)
+  if (r.status === 404 || json?.message === 'No data found') {
+    return { status: 404, body: { error: 'No se encontraron datos para ese DNI' } }
+  }
+  if (!r.ok || !json?.success) {
+    const detalle = json?.message || json?.error || `HTTP ${r.status}`
+    return {
+      status: 502,
+      body: {
+        error: `El proveedor no pudo atender la consulta (${detalle})`,
+        statusProveedor: r.status,
+      },
+    }
+  }
+  const d = json.data || {}
+  return {
+    status: 200,
+    body: {
+      dni: d.number || dni,
+      apellidos: d.surname || '',
+      nombres: d.name || '',
+      completo: d.full_name || '',
+    },
+  }
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Método no permitido' })
 
@@ -31,33 +96,21 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: 'Sesión no válida' })
   }
 
-  const token = process.env.CONSULTASPERU_TOKEN
-  if (!token) return res.status(500).json({ error: 'Falta configurar CONSULTASPERU_TOKEN' })
+  const endpointPeToken = process.env.ENDPOINT_PE_TOKEN
+  const consultasPeruToken = process.env.CONSULTASPERU_TOKEN
+  if (!endpointPeToken && !consultasPeruToken) {
+    return res.status(500).json({ error: 'Falta configurar ENDPOINT_PE_TOKEN' })
+  }
 
   const dni = String(req.body?.dni ?? '').trim()
   if (!/^\d{8}$/.test(dni)) return res.status(400).json({ error: 'El DNI debe tener 8 dígitos' })
 
   try {
-    const r = await fetch(URL_PROVEEDOR, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, type_document: 'dni', document_number: dni }),
-    })
-    const json = await r.json().catch(() => null)
-    if (r.status === 404 || json?.message === 'No data found') {
-      return res.status(404).json({ error: 'No se encontraron datos para ese DNI' })
-    }
-    if (!r.ok || !json?.success) {
-      return res.status(502).json({ error: 'El proveedor no pudo atender la consulta' })
-    }
-    const d = json.data || {}
-    // Solo devolvemos lo necesario (no la dirección ni la fecha de nacimiento).
-    return res.status(200).json({
-      dni: d.number || dni,
-      apellidos: d.surname || '',
-      nombres: d.name || '',
-      completo: d.full_name || '',
-    })
+    const resultado = endpointPeToken
+      ? await consultarConEndpointPe(dni, endpointPeToken)
+      : await consultarConConsultasPeru(dni, consultasPeruToken)
+
+    return res.status(resultado.status).json(resultado.body)
   } catch {
     return res.status(502).json({ error: 'No se pudo contactar al proveedor' })
   }
