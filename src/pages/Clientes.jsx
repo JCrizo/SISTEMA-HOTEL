@@ -95,10 +95,29 @@ export default function Clientes() {
     XLSX.writeFile(libro, `huespedes-${new Date().toISOString().slice(0, 10)}.xlsx`)
   }
 
-  // Al salir del campo documento: si es un DNI nuevo (8 dígitos) y los nombres están vacíos, autocompleta.
+  // Al salir del campo documento: revisa primero la BD para no gastar cuota de la API;
+  // si es un DNI nuevo (8 dígitos) y los nombres están vacíos, autocompleta desde la API.
   const consultarDniFormulario = async () => {
     const dni = formData.dni_pasaporte.trim()
     if (editandoCliente || !/^\d{8}$/.test(dni) || formData.apellidos || formData.nombres) return
+    try {
+      const existente = await clientesService.buscarPorDniPasaporte(dni)
+      if (existente) {
+        const p = separarNombre(existente.nombres)
+        setFormData(prev => ({
+          ...prev,
+          apellidos: prev.apellidos || p.apellidos,
+          nombres: prev.nombres || p.nombres,
+          telefono: prev.telefono || existente.telefono || '',
+          nacionalidad: prev.nacionalidad || existente.nacionalidad || '',
+          tarifa_habitual: prev.tarifa_habitual || (existente.tarifa_habitual != null ? String(existente.tarifa_habitual) : ''),
+        }))
+        setErrorForm(`Este DNI ya está registrado (${existente.nombres}).`)
+        return
+      }
+    } catch (err) {
+      console.warn('No se pudo verificar el DNI en BD:', err)
+    }
     const res = await consultaDocumentoService.consultarDni(dni)
     if (res) setFormData(prev => (prev.apellidos || prev.nombres ? prev : { ...prev, apellidos: res.apellidos, nombres: res.nombres }))
   }
