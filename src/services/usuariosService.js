@@ -41,16 +41,21 @@ export const usuariosService = {
   },
 
   async eliminarUsuario(id) {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('usuarios')
       .delete()
       .eq('id', id)
+      .select('id')
     
     if (error) {
       if (error.code === '23503' || error.message?.includes('foreign key') || error.message?.includes('violates foreign key')) {
         throw new Error('No se puede eliminar este usuario porque tiene registros históricos asociados (turnos, consumos o limpiezas). Puedes desactivarlo en su lugar para impedir su acceso.')
       }
       throw new Error(error.message || 'Error al eliminar usuario')
+    }
+
+    if (!data || data.length === 0) {
+      throw new Error('No se pudo eliminar el usuario porque Supabase bloqueó la operación (falta la política RLS de DELETE en la tabla usuarios).')
     }
   }
 }
